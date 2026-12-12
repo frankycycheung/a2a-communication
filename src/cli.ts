@@ -30,6 +30,7 @@ import {
 } from './message.ts';
 import { createRelayServer, createSecureRelayServer } from './relay.ts';
 import {
+  RelayError,
   fetchRoomRoster,
   listen as listenRelay,
   publishRoomRoster,
@@ -204,8 +205,14 @@ async function readFreshRoom(
       (current.revision === local.revision && current.signature !== local.signature)) {
     throw new Error('Relay roster conflicts with or is older than the locally stored signed roster.');
   }
-  if (current.revision > local.revision) await writeRoom(current);
-  return current;
+  if (current.revision > local.revision) {
+    throw new RelayError(
+      'ROSTER_IMPORT_REQUIRED: The relay has a newer signed roster. Verify and import the owner-distributed roster through a trusted channel before retrying.',
+      409,
+      'ROSTER_IMPORT_REQUIRED',
+    );
+  }
+  return local;
 }
 
 async function createLocalRoom(args: string[]): Promise<void> {

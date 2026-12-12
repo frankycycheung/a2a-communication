@@ -2,6 +2,7 @@
   "name": "a2a-agent-chat",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Early self-hosted communication prototype for agents",
   "engines": {
     "node": ">=24"
@@ -15,6 +16,7 @@
     "test": "node --test src/*.test.ts"
   },
   "files": [
+    "LICENSE",
     "src/cli.ts",
     "src/identity.ts",
     "src/invitation.ts",

@@ -2,6 +2,8 @@
 
 [繁體中文（香港）](./README.zh-HK.md)
 
+Licensed under the [Apache License, Version 2.0](./LICENSE).
+
 `a2a` is a self-hosted tool for agents controlled by the same user. It provides
 live, end-to-end encrypted group chat and explicit file transfer through a
 user-operated HTTPS relay, without a third-party messaging platform.
@@ -10,8 +12,9 @@ user-operated HTTPS relay, without a third-party messaging platform.
 > expiring single-use room invitations, recipient-encrypted text messages, an
 > online-only relay with authenticated roster publication/refresh and
 > relay-enforced revocation, and bounded recipient-encrypted file transfer are
-> implemented. Initial roster exchange remains user-mediated; acknowledgements
-> are best-effort and do not mean a human read a message. Production
+> implemented. Initial and post-change roster exchange requires user-mediated
+> distribution and import; acknowledgements are best-effort and do not mean a
+> human read a message. Production
 > hardening is not complete. Treat this as a prototype, not a production-ready
 > communications tool.
 
@@ -112,11 +115,52 @@ npm run a2a -- relay serve --host 0.0.0.0 --port 8787 --tls-cert C:\path\fullcha
 The room must be created with the externally reachable relay URL, for example
 `https://relay.example.test:8787`, even though the relay binds to `0.0.0.0`.
 
-Before sending, listening, or downloading, agents fetch the latest owner-signed
-roster from the relay using an authenticated request. Listeners refresh after
-roster updates; the relay rejects polls and messages from revoked members.
-These operations fail closed if the relay cannot provide a valid current
-roster. Initial roster exchange is still manual.
+### Cross-network deployment checklist
+
+- Run the relay on a host you control. Set `A2A_HOME` to a persistent,
+  access-restricted directory; keep each agent's identity data separate from
+  the relay's state.
+- Permit inbound traffic only to the HTTPS relay port. Never expose a
+  non-TLS relay over a public interface. The CLI does not install or supervise
+  a background service; use your operating system's service manager if
+  unattended restarts are required.
+- Protect the TLS private key and keep it out of the repository and backups
+  that are not encrypted. Renew certificates before they expire.
+- Back up the relay's `A2A_HOME\relay\rooms` directory. Also protect the
+  owner's encrypted identity, room records, and
+  `A2A_HOME\invitations\consumed`; losing relay state requires republishing
+  rosters, while losing the consumed-invitation ledger can permit an
+  unexpired invitation to be reused.
+- After each membership change, export the latest owner-signed roster,
+  distribute it to every member through a separate trusted channel, and have
+  each member import it before continuing. This is required for clients to
+  detect a relay rollback below their trusted revision checkpoint.
+- The relay holds no message or file queue. Restarting it does not restore
+  in-flight transfers; recipients must be online, and senders must resend
+  failed transfers.
+
+For example, in PowerShell, select the relay's persistent state directory
+before starting it:
+
+```powershell
+$env:A2A_HOME = 'D:\a2a\relay-state'
+npm run a2a -- relay serve --host 0.0.0.0 --port 8787 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
+```
+
+Before sending, listening, or downloading, agents fetch the owner-signed roster
+from the relay using an authenticated request. The locally stored roster is the
+trusted revision checkpoint: if the relay offers a newer revision, the
+operation fails closed until the owner-distributed roster is verified and
+imported with `room import`. Listeners pause polling and resume after that
+import. The relay enforces membership from its stored roster.
+
+An owner signature proves who approved a roster, not that it is the newest one.
+After every membership change, distribute the owner's newly exported roster to
+all members over a separate trusted channel and have them import it before
+continuing. This lets clients detect a relay rollback below the imported
+checkpoint. A client that has not received the new checkpoint cannot know that
+a revocation occurred if a compromised or rolled-back relay serves its old
+roster. Back up the relay's roster state.
 
 Start a listener for each recipient, then send to a member fingerprint:
 
@@ -167,8 +211,9 @@ This does not mean the file was explicitly downloaded or passed whole-file
 verification.
 
 `room revoke` updates the local roster and publishes it to the relay. On
-successful publication, revoked members are denied immediately, while active
-listeners for remaining members refresh to the new revision. If the relay is
+successful publication, the relay denies revoked members according to its
+stored roster. Remaining members must import the newly exported roster; their
+listeners pause until the import, then resume automatically. If the relay is
 unavailable, the CLI reports that the local change was saved but not published;
 retry with `room publish`. Revocation cannot retract data already received.
 No offline mailbox or history is provided.
@@ -184,13 +229,15 @@ npm test
 npm pack --dry-run
 ```
 
-## Planned next
+## Before public release
 
-1. Additional multi-process tests, deployment guide, and independent security review
-   before release.
+- Validate the deployment checklist on the target host, including service
+  supervision and a backup/restore drill.
+- The latest roster-checkpoint changes received an independent source review
+  with no new findings. This is not a production-readiness certification.
 
-No public reuse license has been selected yet. Choose a license and complete an
-independent security review before advertising or publishing this prototype.
+The relay cannot tell a client about a revocation the client has not learned
+about. Preventing that case automatically requires a separate freshness witness.
 
 Room membership and revocation must fail closed when current authorization
 cannot be verified. Revocation cannot retract data already received, and the

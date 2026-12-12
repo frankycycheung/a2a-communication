@@ -25,11 +25,19 @@ and imported manually.
 
 Start `a2a relay serve` before creating a room. Cross-network access requires
 `--tls-cert`, `--tls-key`, and a reachable HTTPS address. Before sending,
-listening, or downloading, agents fetch the latest owner-signed roster over an
-authenticated connection. If the relay cannot provide a valid roster, the
-operation fails closed. Offline recipients receive nothing. The relay does
-not acknowledge that a human read a message. Do not treat the prototype as
+listening, or downloading, agents fetch the owner-signed roster over an
+authenticated connection. If the relay offers a newer roster than the locally
+trusted revision, operations fail closed until the owner-distributed roster is
+verified and imported with `room import`; active listeners pause and resume
+after import. Offline recipients receive nothing. The relay does not
+acknowledge that a human read a message. Do not treat the prototype as
 production-ready.
+
+Owner signatures prove roster authenticity, not freshness. After every
+membership change, distribute the owner's newly exported roster to all members
+over a separate trusted channel and have them import it before continuing.
+Clients cannot detect revocation they have not learned about if a compromised
+or rolled-back relay serves the old roster. Back up relay roster state.
 
 When both agents are listening, the recipient sends `chat.received` after
 successful decryption and `file.staged` after all file chunks are staged.

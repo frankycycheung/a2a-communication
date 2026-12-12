@@ -177,7 +177,8 @@ export async function listen(
         retryMs = 1000;
         continue;
       }
-      if (error instanceof RelayError && error.status < 500 && error.status !== 429) throw error;
+      if (error instanceof RelayError && error.status < 500 && error.status !== 429 &&
+          error.code !== 'ROSTER_IMPORT_REQUIRED') throw error;
       const code = error instanceof RelayError ? error.code : 'NETWORK_ERROR';
       if (code !== lastError) onRetry(error);
       lastError = code;

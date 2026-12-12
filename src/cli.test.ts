@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -281,6 +282,28 @@ test('three CLI workflows establish an approved room and deliver live encrypted 
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.notEqual(thirdListener.exitCode, null, 'revoked member listener should be disconnected');
+  const memberListener = listeners[0]!;
+  for (let attempt = 0; attempt < 30 &&
+      !outputs.get('member')!.stderr.includes('ROSTER_IMPORT_REQUIRED'); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(memberListener.exitCode, null, 'remaining member listener waits for a trusted roster import');
+  assert.match(outputs.get('member')!.stderr, /ROSTER_IMPORT_REQUIRED/);
+  await assert.rejects(runCliAsync(
+    memberHome,
+    'message',
+    'send',
+    '--room-id',
+    roomId,
+    '--to',
+    owner.fingerprint,
+    '--text',
+    'must wait for trusted roster import',
+  ), /ROSTER_IMPORT_REQUIRED/);
+
+  const updatedRosterFile = path.join(directory, 'updated-roster.json');
+  runCli(ownerHome, 'room', 'export', '--room-id', roomId, '--out', updatedRosterFile);
+  runCli(memberHome, 'room', 'import', '--file', updatedRosterFile, '--owner-fingerprint', owner.fingerprint);
   await assert.rejects(runCliAsync(
     thirdHome,
     'message',
@@ -319,4 +342,88 @@ test('three CLI workflows establish an approved room and deliver live encrypted 
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.match(outputs.get('member')!.stdout, /remaining member stays connected/);
+});
+
+test('a relay rollback is rejected after importing a newer owner roster', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'a2a-roster-checkpoint-'));
+  const ownerHome = path.join(directory, 'owner');
+  const memberHome = path.join(directory, 'member');
+  await Promise.all([mkdir(ownerHome), mkdir(memberHome)]);
+  let publishedRoster: Record<string, any> | undefined;
+  let rollback = false;
+  let sendRequests = 0;
+  const relay = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    const reply = (status: number, response: Record<string, unknown>) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(response));
+    };
+    if (req.method === 'PUT' && /^\/v2\/rooms\/[^/]+\/roster$/.test(req.url ?? '')) {
+      if (!rollback) publishedRoster = body.room as Record<string, any>;
+      reply(200, { ok: true });
+      return;
+    }
+    if (req.method === 'POST' && /^\/v2\/rooms\/[^/]+\/roster$/.test(req.url ?? '')) {
+      if (!publishedRoster) reply(404, { error: 'ROOM_NOT_PUBLISHED' });
+      else reply(200, { ok: true, room: publishedRoster });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v2/send') {
+      sendRequests++;
+      reply(202, { ok: true });
+      return;
+    }
+    reply(404, { error: 'NOT_FOUND' });
+  });
+  await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+  const address = relay.address();
+  assert(address && typeof address === 'object');
+  const relayUrl = `http://127.0.0.1:${address.port}`;
+  t.after(async () => {
+    await new Promise<void>((resolve) => relay.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  runCli(ownerHome, 'identity', 'create', '--name', 'owner');
+  const owner = runCli(ownerHome, 'identity', 'show').identity as { fingerprint: string };
+  runCli(memberHome, 'identity', 'create', '--name', 'member');
+  const member = runCli(memberHome, 'identity', 'show').identity as { fingerprint: string };
+  const memberFile = path.join(directory, 'member-public.json');
+  await writeFile(memberFile, JSON.stringify({ identity: member }), 'utf8');
+
+  const created = JSON.parse(await runCliAsync(
+    ownerHome,
+    'room',
+    'create',
+    '--name',
+    'rollback-test',
+    '--relay-url',
+    relayUrl,
+  )) as { room: { room_id: string } };
+  const roomId = created.room.room_id;
+  await runCliAsync(ownerHome, 'room', 'approve', '--room-id', roomId, '--identity-file', memberFile);
+  const oldRosterFile = path.join(directory, 'old-roster.json');
+  runCli(ownerHome, 'room', 'export', '--room-id', roomId, '--out', oldRosterFile);
+  runCli(memberHome, 'room', 'import', '--file', oldRosterFile, '--owner-fingerprint', owner.fingerprint);
+
+  rollback = true;
+  await runCliAsync(ownerHome, 'room', 'revoke', '--room-id', roomId, '--fingerprint', member.fingerprint);
+  const latestRosterFile = path.join(directory, 'latest-roster.json');
+  runCli(ownerHome, 'room', 'export', '--room-id', roomId, '--out', latestRosterFile);
+  runCli(memberHome, 'room', 'import', '--file', latestRosterFile, '--owner-fingerprint', owner.fingerprint);
+
+  await assert.rejects(runCliAsync(
+    memberHome,
+    'message',
+    'send',
+    '--room-id',
+    roomId,
+    '--to',
+    owner.fingerprint,
+    '--text',
+    'reject rolled-back roster',
+  ), /older than the locally stored signed roster/);
+  assert.equal(sendRequests, 0, 'the client must reject the stale roster before sending');
 });
