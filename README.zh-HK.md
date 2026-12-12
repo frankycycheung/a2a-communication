@@ -134,6 +134,13 @@ npm test
 npm pack --dry-run
 ```
 
+## 程式代理指引
+
+`AGENTS.md` 是程式代理使用的主要專案指引，並提供 Claude Code、Hermes
+Agent、Muse、OpenClaw、Gemini CLI、GitHub Copilot、Cursor、Windsurf 及
+Cline 的專用入口。所有入口都以 `AGENTS.md` 為準，避免專案指引互相
+矛盾。
+
 ## 公開發布前仍須完成
 
 - 在目標主機驗證部署檢查清單，包括服務監督及備份／還原演練。

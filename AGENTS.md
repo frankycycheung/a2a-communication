@@ -85,6 +85,17 @@ npm run a2a -- file download --room-id <room-id> --transfer-id <id> --directory 
 The listener stores encrypted envelopes as local staging data. It does not
 create a downloaded file until the recipient explicitly runs `file download`.
 
+## Development guidance
+
+- Inspect the relevant implementation and tests before changing behavior;
+  trace security-sensitive flows across the CLI, room data, relay, witness,
+  and transport.
+- Do not change protocol versions or signing domains without updating all
+  producers, consumers, and focused regression tests.
+- Run `npm test` after behavioral changes and `npm pack --dry-run` when
+  changing packaging. Update both READMEs when user workflows or security
+  guarantees change.
+
 ## Current safeguards
 
 - No incoming network listener or background daemon is started by the CLI.

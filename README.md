@@ -236,6 +236,13 @@ npm test
 npm pack --dry-run
 ```
 
+## Coding agent guidance
+
+`AGENTS.md` is the canonical project guidance for coding agents. Tool-specific
+entrypoints are provided for Claude Code, Hermes Agent, Muse, OpenClaw, Gemini
+CLI, GitHub Copilot, Cursor, Windsurf, and Cline. All entrypoints defer to
+`AGENTS.md` to keep project guidance consistent.
+
 ## Before public release
 
 - Validate the deployment checklist on the target host, including service
