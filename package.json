@@ -1,0 +1,34 @@
+{
+  "name": "a2a-agent-chat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Early self-hosted communication prototype for agents",
+  "engines": {
+    "node": ">=24"
+  },
+  "type": "module",
+  "bin": {
+    "a2a": "./src/cli.ts"
+  },
+  "scripts": {
+    "a2a": "node src/cli.ts",
+    "test": "node --test src/*.test.ts"
+  },
+  "files": [
+    "src/cli.ts",
+    "src/identity.ts",
+    "src/invitation.ts",
+    "src/message.ts",
+    "src/protocol.ts",
+    "src/relay.ts",
+    "src/room.ts",
+    "src/transport-types.ts",
+    "src/transport.ts",
+    "README.md",
+    "README.zh-HK.md",
+    "AGENTS.md"
+  ],
+  "dependencies": {
+    "@hpke/core": "^1.10.1"
+  }
+}
