@@ -20,7 +20,7 @@ test('relay delivers only to an active authenticated poll and keeps no offline q
   const recipientKey = unlockIdentity(recipient.sealed, passphrase);
   const roster = approveMember(
     approveMember(
-      createRoom('relay-test', 'http://localhost:8787', owner.publicIdentity, ownerKey.sign),
+      createRoom('relay-test', 'http://localhost:8787', 'http://localhost:8788', owner.publicIdentity, ownerKey.sign),
       sender.publicIdentity,
       ownerKey.sign,
     ),
@@ -116,7 +116,7 @@ test('relay delivers only to an active authenticated poll and keeps no offline q
 test('relay persists the latest owner-signed roster across restarts', async (t) => {
   const owner = await createIdentity('owner', passphrase);
   const ownerKey = unlockIdentity(owner.sealed, passphrase);
-  const roster = createRoom('persistent-room', 'http://localhost:8787', owner.publicIdentity, ownerKey.sign);
+  const roster = createRoom('persistent-room', 'http://localhost:8787', 'http://localhost:8788', owner.publicIdentity, ownerKey.sign);
   const directory = await mkdtemp(path.join(os.tmpdir(), 'a2a-rosters-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
 

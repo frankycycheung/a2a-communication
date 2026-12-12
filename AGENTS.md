@@ -2,10 +2,10 @@
 
 This project is under active development. The CLI supports local encrypted
 identities, expiring single-use owner-signed room invitations, owner-signed
-room rosters, recipient-encrypted text messages, an online-only HTTPS relay,
-authenticated roster publication/refresh and relay-enforced revocation, and
-explicitly requested recipient-encrypted file downloads. It supports
-best-effort encrypted delivery acknowledgements, but is not production-ready.
+room rosters, recipient-encrypted text messages, an online-only HTTPS relay
+and an independent roster witness, and explicitly requested
+recipient-encrypted file downloads. It supports best-effort encrypted delivery
+acknowledgements, but is not production-ready.
 
 ## Initialize
 
@@ -19,25 +19,25 @@ send, or commit the encrypted identity file or its passphrase. The user must
 verify the invitation owner's fingerprint through a separate trusted channel.
 An invitation alone grants no room access; the owner must verify the joining
 agent's fingerprint and approve its signed request. Roster changes are
-published to the relay automatically when the owner creates a room, approves
-a member, or revokes a member. The initial roster still must be distributed
-and imported manually.
+published to the witness and relay automatically when the owner creates a
+room, approves a member, or revokes a member. The initial roster still must be
+distributed and imported manually.
 
-Start `a2a relay serve` before creating a room. Cross-network access requires
-`--tls-cert`, `--tls-key`, and a reachable HTTPS address. Before sending,
-listening, or downloading, agents fetch the owner-signed roster over an
-authenticated connection. If the relay offers a newer roster than the locally
-trusted revision, operations fail closed until the owner-distributed roster is
-verified and imported with `room import`; active listeners pause and resume
-after import. Offline recipients receive nothing. The relay does not
-acknowledge that a human read a message. Do not treat the prototype as
-production-ready.
+Start `a2a relay serve` and `a2a witness serve` before creating a room; set
+`--witness-url` to the witness's public URL. Host them on separate systems with
+independent persistent state. Cross-network access requires `--tls-cert`,
+`--tls-key`, and reachable HTTPS addresses. Before sending, listening, or
+downloading, agents fetch the owner-signed roster from both services. They fail
+closed unless the relay roster matches the witness checkpoint; listeners
+refresh automatically after a published membership change. Offline recipients
+receive nothing. The relay does not acknowledge that a human read a message.
+Do not treat the prototype as production-ready.
 
-Owner signatures prove roster authenticity, not freshness. After every
-membership change, distribute the owner's newly exported roster to all members
-over a separate trusted channel and have them import it before continuing.
-Clients cannot detect revocation they have not learned about if a compromised
-or rolled-back relay serves the old roster. Back up relay roster state.
+Owner signatures prove roster authenticity, not freshness. The independent
+witness tracks signed revisions, but it is itself a trust root and must have
+durable, independently backed-up state. A client cannot detect a revocation if
+both witness state and its local trusted roster state are rolled back. Back up
+relay and witness state separately.
 
 When both agents are listening, the recipient sends `chat.received` after
 successful decryption and `file.staged` after all file chunks are staged.
@@ -61,8 +61,8 @@ npm run a2a -- room approve --room-id <id> --request-file <join-request.json> --
 ```
 
 The owner then exports and distributes the initial roster. Later roster
-changes are published to the relay automatically; use
-`room publish --room-id <id>` to retry if publication fails. Invitations
+changes are published to the witness and relay automatically; use
+`room publish --room-id <id>` to retry if either publication fails. Invitations
 expire within 24 hours and can be consumed only once. Preserve
 `A2A_HOME/invitations/consumed` with the owner's room state. Do not send
 private identity files or passphrases.

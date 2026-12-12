@@ -29,11 +29,14 @@ import {
   type ReceivedFileChunk,
 } from './message.ts';
 import { createRelayServer, createSecureRelayServer } from './relay.ts';
+import { createSecureWitnessServer, createWitnessServer } from './witness.ts';
 import {
+  fetchRosterCheckpoint,
   RelayError,
   fetchRoomRoster,
   listen as listenRelay,
   publishRoomRoster,
+  publishRosterCheckpoint,
   sendEnvelope,
   sendEnvelopes,
 } from './transport.ts';
@@ -170,6 +173,7 @@ async function writeAndPublishRoom(
 ): Promise<void> {
   await writeRoom(roster);
   try {
+    await publishRosterCheckpoint(roster.witness_url, roster);
     await publishRoomRoster(roster.relay_url, roster, {
       identity: identity.publicIdentity,
       sign: identity.sign,
@@ -177,7 +181,7 @@ async function writeAndPublishRoom(
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `${action} was saved locally, but the latest signed roster could not be published to the relay: ${reason}. Retry with room publish --room-id ${roster.room_id}.`,
+      `${action} was saved locally, but its latest signed roster could not be published to both the witness and relay: ${reason}. Retry with room publish --room-id ${roster.room_id}.`,
     );
   }
 }
@@ -195,24 +199,33 @@ async function readFreshRoom(
   identity: { publicIdentity: PublicIdentity; sign(data: Buffer): Buffer },
 ): Promise<RoomRoster> {
   const local = await readRoom(roomId);
-  const current = await fetchRoomRoster(local.relay_url, roomId, {
-    identity: identity.publicIdentity,
-    sign: identity.sign,
-  });
-  if (current.owner.fingerprint !== local.owner.fingerprint ||
-      current.name !== local.name || current.relay_url !== local.relay_url ||
-      current.revision < local.revision ||
-      (current.revision === local.revision && current.signature !== local.signature)) {
-    throw new Error('Relay roster conflicts with or is older than the locally stored signed roster.');
-  }
-  if (current.revision > local.revision) {
+  const [checkpoint, current] = await Promise.all([
+    fetchRosterCheckpoint(local.witness_url, roomId),
+    fetchRoomRoster(local.relay_url, roomId, {
+      identity: identity.publicIdentity,
+      sign: identity.sign,
+    }),
+  ]);
+  if (checkpoint.owner.fingerprint !== local.owner.fingerprint ||
+      checkpoint.name !== local.name || checkpoint.relay_url !== local.relay_url ||
+      checkpoint.witness_url !== local.witness_url ||
+      checkpoint.revision < local.revision ||
+      (checkpoint.revision === local.revision && checkpoint.signature !== local.signature)) {
     throw new RelayError(
-      'ROSTER_IMPORT_REQUIRED: The relay has a newer signed roster. Verify and import the owner-distributed roster through a trusted channel before retrying.',
-      409,
-      'ROSTER_IMPORT_REQUIRED',
+      'Witness checkpoint conflicts with or is older than the locally trusted roster.',
+      503,
+      'WITNESS_ROLLBACK',
     );
   }
-  return local;
+  if (current.revision !== checkpoint.revision || current.signature !== checkpoint.signature) {
+    throw new RelayError(
+      'Relay roster does not match the independent witness checkpoint.',
+      503,
+      'CHECKPOINT_MISMATCH',
+    );
+  }
+  if (checkpoint.revision > local.revision) await writeRoom(checkpoint);
+  return checkpoint;
 }
 
 async function createLocalRoom(args: string[]): Promise<void> {
@@ -221,6 +234,7 @@ async function createLocalRoom(args: string[]): Promise<void> {
   const roster = createRoom(
     required(options, '--name'),
     required(options, '--relay-url'),
+    required(options, '--witness-url'),
     identity.publicIdentity,
     identity.sign,
   );
@@ -246,7 +260,8 @@ async function approveLocalMember(args: string[]): Promise<void> {
     if (!verifyJoinRequest(request)) throw new Error('Join request or invitation is invalid or expired.');
     const invitation = request.invitation;
     if (invitation.room_id !== roomId || invitation.owner.fingerprint !== roster.owner.fingerprint ||
-        invitation.room_name !== roster.name || invitation.relay_url !== roster.relay_url) {
+        invitation.room_name !== roster.name || invitation.relay_url !== roster.relay_url ||
+        invitation.witness_url !== roster.witness_url) {
       throw new Error('Join request invitation does not match this room.');
     }
     const approvedFingerprint = required(options, '--member-fingerprint');
@@ -384,6 +399,7 @@ async function publishLocalRoom(args: string[]): Promise<void> {
   if (roster.owner.fingerprint !== identity.publicIdentity.fingerprint) {
     throw new Error('Only the local room owner identity can publish a room roster.');
   }
+  await publishRosterCheckpoint(roster.witness_url, roster);
   await publishRoomRoster(roster.relay_url, roster, {
     identity: identity.publicIdentity,
     sign: identity.sign,
@@ -392,6 +408,7 @@ async function publishLocalRoom(args: string[]): Promise<void> {
     ok: true,
     room_id: roster.room_id,
     revision: roster.revision,
+    checkpoint_published: true,
     published: true,
   }));
 }
@@ -417,7 +434,8 @@ async function importRoom(args: string[]): Promise<void> {
       throw new Error('Imported roster is not newer than the locally stored roster.');
     }
     if (roster.owner.fingerprint !== current.owner.fingerprint ||
-        roster.relay_url !== current.relay_url || roster.name !== current.name) {
+        roster.relay_url !== current.relay_url || roster.witness_url !== current.witness_url ||
+        roster.name !== current.name) {
       throw new Error('Imported roster changes immutable room identity fields.');
     }
   } catch (error) {
@@ -952,6 +970,47 @@ async function startRelay(args: string[]): Promise<void> {
   process.once('SIGTERM', shutdown);
 }
 
+async function startWitness(args: string[]): Promise<void> {
+  const options = flags(args);
+  const host = options.get('--host') ?? '127.0.0.1';
+  const port = Number(options.get('--port') ?? '8788');
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Port must be 0-65535.');
+  const certPath = options.get('--tls-cert');
+  const keyPath = options.get('--tls-key');
+  if (!!certPath !== !!keyPath) throw new Error('Provide both --tls-cert and --tls-key.');
+  const loopback = ['localhost', '127.0.0.1', '::1'].includes(host);
+  if (!loopback && !certPath) throw new Error('Non-loopback witness binds require TLS certificate and key files.');
+  const witnessOptions = {
+    checkpointDirectory: path.join(dataDirectory(), 'witness', 'checkpoints'),
+  };
+  const server = certPath && keyPath
+    ? createSecureWitnessServer({
+        cert: await readFile(certPath),
+        key: await readFile(keyPath),
+      }, witnessOptions)
+    : createWitnessServer(witnessOptions);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const address = server.address();
+  const listeningPort = typeof address === 'object' && address ? address.port : port;
+  console.log(JSON.stringify({
+    ok: true,
+    event: 'witness-listening',
+    url: `${certPath ? 'https' : 'http'}://${host}:${listeningPort}`,
+    durable: true,
+  }));
+  const shutdown = () => {
+    server.close();
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
+
 async function main(): Promise<void> {
   const [command, subcommand, ...args] = process.argv.slice(2);
   if (command === 'identity' && subcommand === 'create') {
@@ -1025,6 +1084,10 @@ async function main(): Promise<void> {
     await startRelay(args);
     return;
   }
+  if (command === 'witness' && subcommand === 'serve') {
+    await startWitness(args);
+    return;
+  }
   if (command === '--help' || command === '-h' || !command) {
     console.log([
       'a2a — self-hosted agent communication',
@@ -1032,7 +1095,7 @@ async function main(): Promise<void> {
       'Commands:',
       '  a2a identity create --name <name>   Create a local encrypted signing identity',
       '  a2a identity show                   Display the public identity for sharing',
-      '  a2a room create --name <n> --relay-url <url>   Create a signed local room roster',
+      '  a2a room create --name <n> --relay-url <url> --witness-url <url>   Create a signed local room roster',
       '  a2a room invite --room-id <id> --out <invite.json> [--expires-in-hours <1-24>]',
       '  a2a room join --file <invite.json> --owner-fingerprint <fp> --out <request.json>',
       '  a2a room approve --room-id <id> --request-file <request.json> --member-fingerprint <verified-fp>',
@@ -1043,6 +1106,7 @@ async function main(): Promise<void> {
       '  a2a room import --file <roster.json> --owner-fingerprint <fp>',
       '  a2a room export --room-id <id> [--out <file>]',
       '  a2a relay serve [--host 127.0.0.1] [--port 8787] [--tls-cert <file> --tls-key <file>]',
+      '  a2a witness serve [--host 127.0.0.1] [--port 8788] [--tls-cert <file> --tls-key <file>]',
       '  a2a message listen --room-id <id>',
       '  a2a message send --room-id <id> --to <fingerprint|all> --text <message>',
       '  a2a file send --room-id <id> --to <fingerprint> --path <file>',

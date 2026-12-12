@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createRelayServer, createSecureRelayServer, listenRelay } from './relay.ts';
+import { createSecureWitnessServer, createWitnessServer, listenWitness } from './witness.ts';
 
 const cli = path.resolve('src/cli.ts');
 const passphrase = 'a sufficiently long passphrase';
@@ -54,7 +55,14 @@ test('three CLI workflows establish an approved room and deliver live encrypted 
         key: await readFile(keyPath),
       })
     : createRelayServer();
+  const witness = certPath && keyPath
+    ? createSecureWitnessServer({
+        cert: await readFile(certPath),
+        key: await readFile(keyPath),
+      }, { checkpointDirectory: path.join(directory, 'witness-checkpoints') })
+    : createWitnessServer({ checkpointDirectory: path.join(directory, 'witness-checkpoints') });
   const relayUrl = await listenRelay(relay, 0);
+  const witnessUrl = await listenWitness(witness, 0);
   const listeners: ReturnType<typeof spawn>[] = [];
   t.after(async () => {
     for (const listener of listeners) {
@@ -64,6 +72,7 @@ test('three CLI workflows establish an approved room and deliver live encrypted 
       }
     }
     await new Promise<void>((resolve) => relay.close(() => resolve()));
+    await new Promise<void>((resolve) => witness.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
   });
 
@@ -88,6 +97,8 @@ test('three CLI workflows establish an approved room and deliver live encrypted 
     'team',
     '--relay-url',
     relayUrl,
+    '--witness-url',
+    witnessUrl,
   )) as Record<string, any>;
   const roomId = roomResult.room.room_id as string;
   const invitationFile = path.join(directory, 'room-invite.json');
@@ -283,27 +294,7 @@ test('three CLI workflows establish an approved room and deliver live encrypted 
   }
   assert.notEqual(thirdListener.exitCode, null, 'revoked member listener should be disconnected');
   const memberListener = listeners[0]!;
-  for (let attempt = 0; attempt < 30 &&
-      !outputs.get('member')!.stderr.includes('ROSTER_IMPORT_REQUIRED'); attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert.equal(memberListener.exitCode, null, 'remaining member listener waits for a trusted roster import');
-  assert.match(outputs.get('member')!.stderr, /ROSTER_IMPORT_REQUIRED/);
-  await assert.rejects(runCliAsync(
-    memberHome,
-    'message',
-    'send',
-    '--room-id',
-    roomId,
-    '--to',
-    owner.fingerprint,
-    '--text',
-    'must wait for trusted roster import',
-  ), /ROSTER_IMPORT_REQUIRED/);
-
-  const updatedRosterFile = path.join(directory, 'updated-roster.json');
-  runCli(ownerHome, 'room', 'export', '--room-id', roomId, '--out', updatedRosterFile);
-  runCli(memberHome, 'room', 'import', '--file', updatedRosterFile, '--owner-fingerprint', owner.fingerprint);
+  assert.equal(memberListener.exitCode, null, 'remaining member stays connected after witness-confirmed roster update');
   await assert.rejects(runCliAsync(
     thirdHome,
     'message',
@@ -344,7 +335,7 @@ test('three CLI workflows establish an approved room and deliver live encrypted 
   assert.match(outputs.get('member')!.stdout, /remaining member stays connected/);
 });
 
-test('a relay rollback is rejected after importing a newer owner roster', async (t) => {
+test('the independent witness detects a relay rollback before sending', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'a2a-roster-checkpoint-'));
   const ownerHome = path.join(directory, 'owner');
   const memberHome = path.join(directory, 'member');
@@ -381,8 +372,13 @@ test('a relay rollback is rejected after importing a newer owner roster', async 
   const address = relay.address();
   assert(address && typeof address === 'object');
   const relayUrl = `http://127.0.0.1:${address.port}`;
+  const witness = createWitnessServer({
+    checkpointDirectory: path.join(directory, 'witness-checkpoints'),
+  });
+  const witnessUrl = await listenWitness(witness, 0);
   t.after(async () => {
     await new Promise<void>((resolve) => relay.close(() => resolve()));
+    await new Promise<void>((resolve) => witness.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
   });
 
@@ -401,6 +397,8 @@ test('a relay rollback is rejected after importing a newer owner roster', async 
     'rollback-test',
     '--relay-url',
     relayUrl,
+    '--witness-url',
+    witnessUrl,
   )) as { room: { room_id: string } };
   const roomId = created.room.room_id;
   await runCliAsync(ownerHome, 'room', 'approve', '--room-id', roomId, '--identity-file', memberFile);
@@ -410,9 +408,6 @@ test('a relay rollback is rejected after importing a newer owner roster', async 
 
   rollback = true;
   await runCliAsync(ownerHome, 'room', 'revoke', '--room-id', roomId, '--fingerprint', member.fingerprint);
-  const latestRosterFile = path.join(directory, 'latest-roster.json');
-  runCli(ownerHome, 'room', 'export', '--room-id', roomId, '--out', latestRosterFile);
-  runCli(memberHome, 'room', 'import', '--file', latestRosterFile, '--owner-fingerprint', owner.fingerprint);
 
   await assert.rejects(runCliAsync(
     memberHome,
@@ -424,6 +419,6 @@ test('a relay rollback is rejected after importing a newer owner roster', async 
     owner.fingerprint,
     '--text',
     'reject rolled-back roster',
-  ), /older than the locally stored signed roster/);
+  ), /does not match the independent witness checkpoint/);
   assert.equal(sendRequests, 0, 'the client must reject the stale roster before sending');
 });

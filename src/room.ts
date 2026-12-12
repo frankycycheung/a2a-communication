@@ -2,14 +2,15 @@ import crypto from 'node:crypto';
 import type { PublicIdentity } from './identity.ts';
 import { publicIdentity, verifySignature } from './identity.ts';
 
-const DOMAIN = 'a2a/2-room-roster\n';
+const DOMAIN = 'a2a/3-room-roster\n';
 export const MAX_ROOM_MEMBERS = 64;
 
 export interface RoomRoster {
-  version: 1;
+  version: 2;
   room_id: string;
   name: string;
   relay_url: string;
+  witness_url: string;
   revision: number;
   updated_at: string;
   owner: PublicIdentity;
@@ -32,36 +33,50 @@ function unsigned(roster: RoomRoster): Omit<RoomRoster, 'signature'> {
   return body;
 }
 
-export function validateRelayUrl(relayUrl: string): void {
+function validateServiceUrl(serviceUrl: string, label: string): void {
   let url: URL;
   try {
-    url = new URL(relayUrl);
+    url = new URL(serviceUrl);
   } catch {
-    throw new Error('Relay URL must be a valid HTTPS URL.');
+    throw new Error(`${label} URL must be a valid HTTPS URL.`);
   }
   const localHttp = url.protocol === 'http:' &&
     (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]');
   if (url.protocol !== 'https:' && !localHttp) {
-    throw new Error('Relay URL must use HTTPS (HTTP is allowed only for localhost tests).');
+    throw new Error(`${label} URL must use HTTPS (HTTP is allowed only for localhost tests).`);
   }
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/') {
-    throw new Error('Relay URL must not include credentials, paths, query parameters, or fragments.');
+    throw new Error(`${label} URL must not include credentials, paths, query parameters, or fragments.`);
   }
+}
+
+export function validateRelayUrl(relayUrl: string): void {
+  validateServiceUrl(relayUrl, 'Relay');
+}
+
+export function validateWitnessUrl(witnessUrl: string): void {
+  validateServiceUrl(witnessUrl, 'Witness');
 }
 
 export function createRoom(
   name: string,
   relayUrl: string,
+  witnessUrl: string,
   owner: PublicIdentity,
   sign: RoomSigner,
 ): RoomRoster {
   if (!name.trim() || name.length > 80) throw new Error('Room name must be 1-80 characters.');
   validateRelayUrl(relayUrl);
+  validateWitnessUrl(witnessUrl);
+  if (new URL(relayUrl).origin === new URL(witnessUrl).origin) {
+    throw new Error('Relay and witness must use separate service origins.');
+  }
   const body = {
-    version: 1 as const,
+    version: 2 as const,
     room_id: crypto.randomBytes(16).toString('base64url'),
     name,
     relay_url: relayUrl,
+    witness_url: witnessUrl,
     revision: 1,
     updated_at: new Date().toISOString(),
     owner,
@@ -74,15 +89,17 @@ export function createRoom(
 export function verifyRoom(roster: RoomRoster): boolean {
   try {
     const keys = [
-      'version', 'room_id', 'name', 'relay_url', 'revision',
+      'version', 'room_id', 'name', 'relay_url', 'witness_url', 'revision',
       'updated_at', 'owner', 'members', 'signature',
     ];
     if (Object.keys(roster).sort().join(',') !== keys.sort().join(',') ||
-        roster.version !== 1 || !/^[A-Za-z0-9_-]{20,30}$/.test(roster.room_id) ||
+        roster.version !== 2 || !/^[A-Za-z0-9_-]{20,30}$/.test(roster.room_id) ||
         typeof roster.name !== 'string' || !roster.name || roster.name.length > 80 ||
         !Number.isSafeInteger(roster.revision) || roster.revision < 1 ||
         !Number.isFinite(Date.parse(roster.updated_at)) || typeof roster.signature !== 'string') return false;
     validateRelayUrl(roster.relay_url);
+    validateWitnessUrl(roster.witness_url);
+    if (new URL(roster.relay_url).origin === new URL(roster.witness_url).origin) return false;
     if (!Array.isArray(roster.members) || roster.members.length > MAX_ROOM_MEMBERS || !roster.members.some(
       (member) => member.fingerprint === roster.owner.fingerprint,
     )) return false;

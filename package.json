@@ -26,6 +26,7 @@
     "src/room.ts",
     "src/transport-types.ts",
     "src/transport.ts",
+    "src/witness.ts",
     "README.md",
     "README.zh-HK.md",
     "AGENTS.md"

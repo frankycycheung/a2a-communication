@@ -304,7 +304,8 @@ export function createRelayHandler(options: RelayOptions = {}): http.RequestList
             const current = rosters.get(roomId);
             if (current) {
               if (roster.owner.fingerprint !== current.owner.fingerprint ||
-                  roster.name !== current.name || roster.relay_url !== current.relay_url) {
+                  roster.name !== current.name || roster.relay_url !== current.relay_url ||
+                  roster.witness_url !== current.witness_url) {
                 return reply(res, 409, { error: 'ROOM_IDENTITY_CHANGED' });
               }
               if (roster.revision < current.revision) {

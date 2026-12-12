@@ -20,7 +20,7 @@ test('group roster messages are recipient-encrypted, signed, and replay-protecte
   const ownerKey = unlockIdentity(owner.sealed, passphrase);
   const senderKey = unlockIdentity(sender.sealed, passphrase);
   const recipientKey = unlockIdentity(recipient.sealed, passphrase);
-  const baseRoster = createRoom('team', 'https://relay.example.test', owner.publicIdentity, ownerKey.sign);
+  const baseRoster = createRoom('team', 'https://relay.example.test', 'https://witness.example.test', owner.publicIdentity, ownerKey.sign);
   const roster = approveMember(
     approveMember(baseRoster, sender.publicIdentity, ownerKey.sign),
     recipient.publicIdentity,
@@ -82,7 +82,7 @@ test('rejects unauthorized senders and altered signatures', async () => {
   const ownerKey = unlockIdentity(owner.sealed, passphrase);
   const senderKey = unlockIdentity(sender.sealed, passphrase);
   const recipientKey = unlockIdentity(recipient.sealed, passphrase);
-  const roster = createRoom('team', 'https://relay.example.test', owner.publicIdentity, ownerKey.sign);
+  const roster = createRoom('team', 'https://relay.example.test', 'https://witness.example.test', owner.publicIdentity, ownerKey.sign);
   const receiver = new MessageReceiver(recipient.publicIdentity, recipientKey.open);
 
   await assert.rejects(
@@ -117,7 +117,7 @@ test('file chunks enforce bounded metadata and safe filenames before staging', a
   const ownerKey = unlockIdentity(owner.sealed, passphrase);
   const recipientKey = unlockIdentity(recipient.sealed, passphrase);
   const roster = approveMember(
-    createRoom('team', 'https://relay.example.test', owner.publicIdentity, ownerKey.sign),
+    createRoom('team', 'https://relay.example.test', 'https://witness.example.test', owner.publicIdentity, ownerKey.sign),
     recipient.publicIdentity,
     ownerKey.sign,
   );

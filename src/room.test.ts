@@ -19,7 +19,7 @@ async function ownerIdentity() {
 
 test('room rosters are owner-signed and membership changes are verifiable', async () => {
   const owner = await ownerIdentity();
-  const room = createRoom('team room', 'https://relay.example.test', owner.publicIdentity, owner.sign);
+  const room = createRoom('team room', 'https://relay.example.test', 'https://witness.example.test', owner.publicIdentity, owner.sign);
   assert.equal(verifyRoom(room), true);
 
   const agent = await createIdentity('agent', passphrase);
@@ -34,19 +34,22 @@ test('room rosters are owner-signed and membership changes are verifiable', asyn
   assert.equal(revoked.revision, 3);
 });
 
-test('tampering, duplicate members, owner revocation, and unsafe relay URLs are rejected', async () => {
+test('tampering, duplicate members, owner revocation, and unsafe service URLs are rejected', async () => {
   const owner = await ownerIdentity();
-  const room = createRoom('team room', 'https://relay.example.test', owner.publicIdentity, owner.sign);
+  const room = createRoom('team room', 'https://relay.example.test', 'https://witness.example.test', owner.publicIdentity, owner.sign);
   assert.equal(verifyRoom({ ...room, relay_url: 'https://attacker.example' }), false);
-  assert.throws(() => createRoom('team room', 'http://relay.example', owner.publicIdentity, owner.sign), /HTTPS/);
-  assert.throws(() => createRoom('team room', 'https://relay.example/path', owner.publicIdentity, owner.sign), /paths/);
+  assert.equal(verifyRoom({ ...room, witness_url: 'https://attacker.example' }), false);
+  assert.throws(() => createRoom('team room', 'http://relay.example', 'https://witness.example.test', owner.publicIdentity, owner.sign), /HTTPS/);
+  assert.throws(() => createRoom('team room', 'https://relay.example/path', 'https://witness.example.test', owner.publicIdentity, owner.sign), /paths/);
+  assert.throws(() => createRoom('team room', 'https://relay.example.test', 'http://witness.example', owner.publicIdentity, owner.sign), /HTTPS/);
+  assert.throws(() => createRoom('team room', 'https://relay.example.test', 'https://relay.example.test', owner.publicIdentity, owner.sign), /separate service origins/);
   assert.throws(() => revokeMember(room, owner.publicIdentity.fingerprint, owner.sign), /owner cannot/);
   assert.throws(() => approveMember(room, owner.publicIdentity, owner.sign), /already approved/);
 });
 
 test('room invitations expire within 24 hours and bind signed join requests to an identity', async () => {
   const owner = await ownerIdentity();
-  const room = createRoom('team room', 'https://relay.example.test', owner.publicIdentity, owner.sign);
+  const room = createRoom('team room', 'https://relay.example.test', 'https://witness.example.test', owner.publicIdentity, owner.sign);
   const now = Date.now();
   const invitation = createRoomInvitation(room, owner.publicIdentity, owner.sign, 24, now);
   assert.equal(verifyRoomInvitation(invitation, now), true);

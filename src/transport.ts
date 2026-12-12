@@ -15,6 +15,25 @@ export interface RelayKey {
   sign(data: Buffer): Buffer;
 }
 
+interface WitnessCheckpoint {
+  version: 1;
+  roster: RoomRoster;
+  roster_sha256: string;
+  recorded_at: string;
+}
+
+function isWitnessCheckpoint(value: unknown): value is WitnessCheckpoint {
+  if (!value || typeof value !== 'object') return false;
+  const checkpoint = value as WitnessCheckpoint;
+  const keys = ['version', 'roster', 'roster_sha256', 'recorded_at'];
+  return Object.keys(checkpoint).sort().join(',') === keys.sort().join(',') &&
+    checkpoint.version === 1 && verifyRoom(checkpoint.roster) &&
+    /^[a-f0-9]{64}$/.test(checkpoint.roster_sha256) &&
+    checkpoint.roster_sha256 === crypto.createHash('sha256')
+      .update(encodeCanonical(checkpoint.roster)).digest('hex') &&
+    Number.isFinite(Date.parse(checkpoint.recorded_at));
+}
+
 export class RelayError extends Error {
   readonly status: number;
   readonly code: string;
@@ -32,9 +51,9 @@ export class RelayError extends Error {
 
 async function relayRequest(
   endpoint: string,
-  method: 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT',
   route: string,
-  body: unknown,
+  body?: unknown,
   signal?: AbortSignal,
 ): Promise<Response> {
   let url: URL;
@@ -45,12 +64,12 @@ async function relayRequest(
   }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-    throw new Error('Relay connections must use HTTPS except for localhost testing.');
+    throw new Error('Service connections must use HTTPS except for localhost testing.');
   }
   return fetch(url, {
     method,
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35_000)]) : AbortSignal.timeout(35_000),
   });
 }
@@ -139,6 +158,29 @@ export async function fetchRoomRoster(
   return room;
 }
 
+export async function publishRosterCheckpoint(
+  endpoint: string,
+  room: RoomRoster,
+): Promise<void> {
+  if (!verifyRoom(room)) throw new Error('Cannot publish an invalid roster checkpoint.');
+  const route = `/v1/rooms/${encodeURIComponent(room.room_id)}/checkpoint`;
+  await parseResponse(await relayRequest(endpoint, 'PUT', route, { room }));
+}
+
+export async function fetchRosterCheckpoint(
+  endpoint: string,
+  roomId: string,
+): Promise<RoomRoster> {
+  if (!/^[A-Za-z0-9_-]{20,30}$/.test(roomId)) throw new Error('Invalid room ID.');
+  const route = `/v1/rooms/${encodeURIComponent(roomId)}/checkpoint`;
+  const body = await parseResponse(await relayRequest(endpoint, 'GET', route));
+  const checkpoint = body.checkpoint;
+  if (!isWitnessCheckpoint(checkpoint) || checkpoint.roster.room_id !== roomId) {
+    throw new Error('Witness returned an invalid signed roster checkpoint.');
+  }
+  return checkpoint.roster;
+}
+
 export async function sendEnvelope(endpoint: string, envelope: ChatEnvelope): Promise<void> {
   await sendEnvelopes(endpoint, [envelope]);
 }
@@ -177,8 +219,7 @@ export async function listen(
         retryMs = 1000;
         continue;
       }
-      if (error instanceof RelayError && error.status < 500 && error.status !== 429 &&
-          error.code !== 'ROSTER_IMPORT_REQUIRED') throw error;
+      if (error instanceof RelayError && error.status < 500 && error.status !== 429) throw error;
       const code = error instanceof RelayError ? error.code : 'NETWORK_ERROR';
       if (code !== lastError) onRetry(error);
       lastError = code;
