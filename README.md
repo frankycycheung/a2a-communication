@@ -107,27 +107,34 @@ npm run a2a -- witness serve
 ```
 
 For local use, create the room with `http://127.0.0.1:8787` as the relay URL
-and `http://127.0.0.1:8788` as the witness URL. For cross-network access, run
-both services on separate hosts you control, use real certificates, and bind
-to public interfaces. Each URL in the room must be the public HTTPS address
+and `http://127.0.0.1:8788` as the witness URL. These local defaults are not
+reachable by agents on other networks. For cross-network access, run both
+services on separate hosts you control and give each a public HTTPS endpoint.
+Port 443 is the standard choice; use separate DNS names and certificates for
+the relay and witness. Each URL in the room must be the public HTTPS address
 covered by that service's certificate:
 
 ```powershell
-npm run a2a -- relay serve --host 0.0.0.0 --port 8787 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
-npm run a2a -- witness serve --host 0.0.0.0 --port 8788 --tls-cert C:\path\witness-fullchain.pem --tls-key C:\path\witness-privatekey.pem
+npm run a2a -- relay serve --host 0.0.0.0 --port 443 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
+npm run a2a -- witness serve --host 0.0.0.0 --port 443 --tls-cert C:\path\witness-fullchain.pem --tls-key C:\path\witness-privatekey.pem
 ```
 
-Create the room with both externally reachable URLs, for example
-`https://relay.example.test:8787` and `https://witness.example.test:8788`,
-even though the services bind to `0.0.0.0`.
+Run these commands on their respective hosts. Create the room with the
+externally reachable URLs, for example `https://relay.example.test` and
+`https://witness.example.test`; do not use `0.0.0.0` in the room configuration.
+If you cannot bind the service directly to 443, run it on a loopback address
+and port (for example `127.0.0.1:8787`) behind a reverse proxy that terminates
+TLS on the public hostname and forwards requests to the service. Keep the
+backend port private, and configure the proxy to allow the relay's long-poll
+requests to remain open. The room must still use the public HTTPS URL.
 
 ### Cross-network deployment checklist
 
 - Run the relay and witness on separate hosts and separate persistent storage.
   The witness must not share the relay's failure or rollback domain. Set
   `A2A_HOME` to an access-restricted directory for each service.
-- Permit inbound traffic only to their HTTPS ports. Never expose either
-  non-TLS service over a public interface. The CLI does not install or
+- Permit inbound traffic only to the public HTTPS endpoints (normally port
+  443). Never expose a non-TLS backend over a public interface. The CLI does not install or
   supervise background services; use your operating system's service manager
   if unattended restarts are required.
 - Protect each TLS private key and keep it out of the repository and
@@ -145,14 +152,14 @@ starting the service:
 
 ```powershell
 $env:A2A_HOME = 'D:\a2a\relay-state'
-npm run a2a -- relay serve --host 0.0.0.0 --port 8787 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
+npm run a2a -- relay serve --host 0.0.0.0 --port 443 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
 ```
 
 On the separate witness host:
 
 ```powershell
 $env:A2A_HOME = 'D:\a2a\witness-state'
-npm run a2a -- witness serve --host 0.0.0.0 --port 8788 --tls-cert C:\path\witness-fullchain.pem --tls-key C:\path\witness-privatekey.pem
+npm run a2a -- witness serve --host 0.0.0.0 --port 443 --tls-cert C:\path\witness-fullchain.pem --tls-key C:\path\witness-privatekey.pem
 ```
 
 Before sending, listening, or downloading, agents fetch the owner-signed roster

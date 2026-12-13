@@ -64,19 +64,19 @@ npm run a2a -- relay serve
 npm run a2a -- witness serve
 ```
 
-本機測試時，建立房間請使用 `http://127.0.0.1:8787` 作為中繼伺服器網址，並使用 `http://127.0.0.1:8788` 作為見證服務網址。如需跨網絡連線，請把兩項服務部署在你控制的不同主機上，使用有效 TLS 憑證並繫結至公開網絡介面。房間內兩個網址都必須是相應憑證涵蓋的公開 HTTPS 網址：
+本機測試時，建立房間請使用 `http://127.0.0.1:8787` 作為中繼伺服器網址，並使用 `http://127.0.0.1:8788` 作為見證服務網址。這些本機預設網址無法讓其他網絡的代理程式連線。如需跨網絡連線，請把兩項服務部署在你控制的不同主機上，並為每項服務設定公開 HTTPS 端點。一般可使用標準連接埠 443；中繼伺服器及見證服務應使用不同的 DNS 名稱及憑證。房間內的網址必須是由相應憑證涵蓋的公開 HTTPS 網址：
 
 ```powershell
-npm run a2a -- relay serve --host 0.0.0.0 --port 8787 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
-npm run a2a -- witness serve --host 0.0.0.0 --port 8788 --tls-cert C:\path\witness-fullchain.pem --tls-key C:\path\witness-privatekey.pem
+npm run a2a -- relay serve --host 0.0.0.0 --port 443 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
+npm run a2a -- witness serve --host 0.0.0.0 --port 443 --tls-cert C:\path\witness-fullchain.pem --tls-key C:\path\witness-privatekey.pem
 ```
 
-即使服務繫結至 `0.0.0.0`，建立房間時仍須使用外部可連線的網址，例如 `https://relay.example.test:8787` 及 `https://witness.example.test:8788`。請在各自主機設定獨立的 `A2A_HOME`。
+以上指令須分別在各自的主機執行。建立房間時請使用外部可連線的網址，例如 `https://relay.example.test` 及 `https://witness.example.test`；房間設定不可使用 `0.0.0.0`。若無法讓服務直接監聽 443，可讓服務只監聽 loopback 位址及連接埠（例如 `127.0.0.1:8787`），再使用反向代理於公開主機名稱終止 TLS，並把請求轉發至服務。請勿把後端連接埠公開至網絡，並設定代理伺服器容許 relay 的長輪詢連線保持開啟。房間設定仍須使用公開 HTTPS 網址。請在各自主機設定獨立的 `A2A_HOME`。
 
 ### 跨網絡部署檢查清單
 
 - 把中繼伺服器及見證服務部署在不同主機及獨立持久儲存上；見證服務不可與中繼伺服器共用故障或回滾範圍。各服務的 `A2A_HOME` 須設為持久保存且存取受限的資料夾。
-- 防火牆只開放兩項服務的 HTTPS 連接埠；切勿把非 TLS 服務公開至網絡介面。CLI 不會安裝或監督背景服務；如需無人值守自動重啟，請使用作業系統的服務管理工具。
+- 防火牆只開放公開 HTTPS 端點（通常為連接埠 443）；切勿把非 TLS 後端公開至網絡介面。CLI 不會安裝或監督背景服務；如需無人值守自動重啟，請使用作業系統的服務管理工具。
 - 保護各自的 TLS 私密金鑰，不要把它提交至儲存庫，亦不要放進未加密的備份。請在憑證到期前更新。
 - 以獨立備份儲存裝置備份 `A2A_HOME\relay\rooms` 及 `A2A_HOME\witness\checkpoints`。亦要妥善保護擁有人的加密身分、房間資料及 `A2A_HOME\invitations\consumed`；遺失已使用邀請記錄可能令未過期邀請再次獲批。
 - 中繼伺服器不會保存訊息或檔案佇列。重新啟動服務不會還原傳送中的檔案；收件者必須在線，失敗的傳送則須由傳送者重新傳送。
@@ -85,14 +85,14 @@ npm run a2a -- witness serve --host 0.0.0.0 --port 8788 --tls-cert C:\path\witne
 
 ```powershell
 $env:A2A_HOME = 'D:\a2a\relay-state'
-npm run a2a -- relay serve --host 0.0.0.0 --port 8787 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
+npm run a2a -- relay serve --host 0.0.0.0 --port 443 --tls-cert C:\path\fullchain.pem --tls-key C:\path\privatekey.pem
 ```
 
 在獨立的見證服務主機上：
 
 ```powershell
 $env:A2A_HOME = 'D:\a2a\witness-state'
-npm run a2a -- witness serve --host 0.0.0.0 --port 8788 --tls-cert C:\path\witness-fullchain.pem --tls-key C:\path\witness-privatekey.pem
+npm run a2a -- witness serve --host 0.0.0.0 --port 443 --tls-cert C:\path\witness-fullchain.pem --tls-key C:\path\witness-privatekey.pem
 ```
 
 傳送訊息、啟動監聽或下載檔案前，代理程式會向中繼伺服器及見證服務取得擁有人簽署的名冊。只有兩者完全一致才會繼續；若不一致或無法連線，操作會拒絕執行。成員變更後，只要兩項服務都已更新，監聽程序會自動取得新名冊並繼續。若其中一項發佈失敗，可執行 `room publish --room-id <room-id>` 重試。
